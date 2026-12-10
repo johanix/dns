@@ -199,6 +199,26 @@ below corresponds to one logical change on that list.
 
 ---
 
+## 9. SIG(0) on a response covers the query (RFC 2931 §3.1)
+
+- **Implemented:** 2026-12-10
+- **Files / symbols:** `sig0.go`: new `(*SIG).SignResponse(k, m, query)` and
+  `(*SIG).VerifyResponse(k, buf, query)`; `Sign` and `Verify` become thin
+  wrappers around the unexported `sign` / `verify`, which take an optional
+  query and hash it between the SIG RDATA and the message. `Sign` and
+  `Verify` are unchanged in behaviour. Tests in `sig0_response_test.go`.
+- **Why:** RFC 2931 §3.1 defines two different signed data for SIG(0): on a
+  request, "data = RDATA | request - SIG(0)"; on a response, "data = RDATA |
+  full query | response - SIG(0)", where the full query is the entire query
+  message that produced the response, as received. Upstream implements only
+  the request form, so a response signed with it does not bind the response
+  to the query and does not verify in an implementation that follows the RFC
+  (and vice versa). draft-ietf-dnsop-delegation-mgmt-via-ddns-03 relies on the
+  response form for mutual authentication between a child and the UPDATE
+  Receiver. An empty query is refused (`ErrBuf`) so that a response is never
+  signed or checked as a request by mistake. Upstream master (v1.1.73) has
+  the same gap.
+
 ## Appending to this document
 
 This is a living document. When the fork gains another change on top of
