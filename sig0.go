@@ -13,7 +13,34 @@ import (
 // Sign signs a dns.Msg. It fills the signature with the appropriate data.
 // The SIG record should have the SignerName, KeyTag, Algorithm, Inception
 // and Expiration set.
+//
+// Sign computes a request SIG(0) (RFC 2931 section 3.1, "data = RDATA |
+// request - SIG(0)"). To sign a response, use SignResponse.
 func (rr *SIG) Sign(k crypto.Signer, m *Msg) ([]byte, error) {
+	return rr.sign(k, m, nil)
+}
+
+// SignResponse signs m, a response to the query whose wire form is query, as
+// RFC 2931 section 3.1 specifies for a SIG(0) on a response:
+//
+//	data = RDATA | full query | response - SIG(0)
+//
+// query is the entire DNS query message that produced this response, as it
+// was received (including its header and any SIG(0) it carried). The
+// signature therefore binds the response to that query: a requester verifies
+// it with VerifyResponse over the query it sent. A nil or empty query is an
+// error, so that a response is never signed as if it were a request by
+// mistake.
+func (rr *SIG) SignResponse(k crypto.Signer, m *Msg, query []byte) ([]byte, error) {
+	if len(query) == 0 {
+		return nil, ErrBuf
+	}
+	return rr.sign(k, m, query)
+}
+
+// sign is Sign and SignResponse. query, when non-nil, is hashed between the
+// SIG RDATA and the message (RFC 2931 section 3.1).
+func (rr *SIG) sign(k crypto.Signer, m *Msg, query []byte) ([]byte, error) {
 	if k == nil {
 		return nil, ErrPrivKey
 	}
@@ -45,6 +72,10 @@ func (rr *SIG) Sign(k crypto.Signer, m *Msg) ([]byte, error) {
 
 	// Write SIG rdata
 	h.Write(buf[len(mbuf)+1+2+2+4+2:])
+	// Write the full query, for a response (RFC 2931 section 3.1)
+	if query != nil {
+		h.Write(query)
+	}
 	// Write message
 	h.Write(buf[:len(mbuf)])
 
@@ -73,7 +104,28 @@ func (rr *SIG) Sign(k crypto.Signer, m *Msg) ([]byte, error) {
 
 // Verify validates the message buf using the key k.
 // It's assumed that buf is a valid message from which rr was unpacked.
+//
+// Verify checks a request SIG(0) (RFC 2931 section 3.1). To check the SIG(0)
+// on a response, use VerifyResponse.
 func (rr *SIG) Verify(k *KEY, buf []byte) error {
+	return rr.verify(k, buf, nil)
+}
+
+// VerifyResponse validates buf, a response signed with SignResponse, using the
+// key k. query is the entire DNS query message that produced the response, as
+// the requester sent it (RFC 2931 section 3.1: "data = RDATA | full query |
+// response - SIG(0)"). The check fails unless the response was signed over
+// exactly that query. A nil or empty query is an error.
+func (rr *SIG) VerifyResponse(k *KEY, buf []byte, query []byte) error {
+	if len(query) == 0 {
+		return ErrBuf
+	}
+	return rr.verify(k, buf, query)
+}
+
+// verify is Verify and VerifyResponse. query, when non-nil, is hashed between
+// the SIG RDATA and the message (RFC 2931 section 3.1).
+func (rr *SIG) verify(k *KEY, buf []byte, query []byte) error {
 	if k == nil {
 		return ErrKey
 	}
@@ -155,6 +207,9 @@ func (rr *SIG) Verify(k *KEY, buf []byte) error {
 	}
 	sigend := offset
 	h.Write(buf[sigstart:sigend])
+	if query != nil {
+		h.Write(query)
+	}
 	h.Write(buf[:10])
 	h.Write([]byte{
 		byte((adc - 1) << 8),
